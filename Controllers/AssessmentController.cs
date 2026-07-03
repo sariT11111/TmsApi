@@ -13,8 +13,9 @@ public class AssessmentController : ControllerBase
     {
         return Ok(new
         {
-            Course = "Web Development",
-            AverageGrade = 87
+            courseCode = "CS-101",
+            studentId = "S-001",
+            letterGrade = "A"
         });
     }
 }
