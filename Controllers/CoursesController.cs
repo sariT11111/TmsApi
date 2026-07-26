@@ -39,4 +39,4 @@ public class CoursesController : ControllerBase
 public record CourseDto(
     string Id,
     string Title,
-    int Capacity);
+    int MaxCapacity);
