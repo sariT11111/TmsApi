@@ -47,4 +47,17 @@ public class PerformanceController(TmsDbContext context) : ControllerBase
 
         return Ok(report);
     }
+    [HttpPost("archive-old-enrollments")]
+public async Task<IActionResult> ArchiveOldEnrollments(CancellationToken cancellationToken)
+{
+    var cutoff = DateTime.UtcNow.AddDays(-30);
+
+    var updated = await context.Enrollments
+        .Where(e => e.EnrolledAt < cutoff)
+        .ExecuteUpdateAsync(
+            setters => setters.SetProperty(e => e.IsArchived, true),
+            cancellationToken);
+
+    return Ok(new { updated });
+}
 }

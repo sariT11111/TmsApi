@@ -9,4 +9,6 @@ public class Student
     public bool IsActive { get; set; } = true;
 
     public ICollection<Enrollment> Enrollments { get; set; } = new List<Enrollment>();
+    public bool IsDeleted { get; set; }
+
 }

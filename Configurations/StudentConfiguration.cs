@@ -20,5 +20,6 @@ public class StudentConfiguration
             .IsRequired()
             .HasMaxLength(50);
             builder.Property<DateTime>("LastUpdated");
+            builder.HasQueryFilter(s => !s.IsDeleted);
     }
 }
