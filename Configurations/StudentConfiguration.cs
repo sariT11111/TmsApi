@@ -19,5 +19,6 @@ public class StudentConfiguration
         builder.Property(x => x.RegistrationNumber)
             .IsRequired()
             .HasMaxLength(50);
+            builder.Property<DateTime>("LastUpdated");
     }
 }
