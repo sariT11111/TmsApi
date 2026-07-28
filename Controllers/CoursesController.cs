@@ -1,42 +1,51 @@
 using Microsoft.AspNetCore.Mvc;
+using TmsApi.Entities;
+using TmsApi.Services;
 
 namespace TmsApi.Controllers;
 
 [ApiController]
-[Route("courses")]
-public class CoursesController : ControllerBase
+[Route("api/courses")]
+public class CoursesController(ICourseService courseService) : ControllerBase
 {
-    private static readonly List<CourseDto> Courses =
-    [
-        new CourseDto("CS-101", "C# Fundamentals", 30),
-        new CourseDto("WEB-201", "ASP.NET Core Web API", 25),
-        new CourseDto("DB-301", "Database Design", 20)
-    ];
 
-    [HttpGet("all")]
-    public IActionResult GetAllCourses()
+    [HttpGet("{id:int}", Name = nameof(GetCourseById))]
+    public async Task<IActionResult> GetCourseById(
+        int id,
+        CancellationToken ct)
     {
-        return Ok(Courses);
-    }
+        var course = await courseService.GetByIdAsync(id, ct);
 
-    [HttpGet("{id}")]
-    public IActionResult GetCourseById(string id)
-    {
-        var course = Courses.FirstOrDefault(c => c.Id == id);
-
-        if (course is null)
+        if (course == null)
         {
-            return NotFound(new
-            {
-                message = $"Course {id} was not found."
-            });
+            return NotFound();
         }
 
         return Ok(course);
     }
-}
 
-public record CourseDto(
-    string Id,
-    string Title,
-    int MaxCapacity);
+
+    [HttpGet]
+    public async Task<IActionResult> GetCourses(
+        CancellationToken ct)
+    {
+        var courses = await courseService.GetAllAsync(ct);
+
+        return Ok(courses);
+    }
+
+
+    [HttpPost]
+    public async Task<IActionResult> CreateCourse(
+        Course course,
+        CancellationToken ct)
+    {
+        var result = await courseService.CreateAsync(course, ct);
+
+
+        return CreatedAtAction(
+            nameof(GetCourseById),
+            new { id = result.Id },
+            result);
+    }
+}
