@@ -1,7 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using TmsApi.Entities;
 using TmsApi.Services;
-
+using TmsApi.Dtos;
 namespace TmsApi.Controllers;
 
 [ApiController]
@@ -24,23 +24,22 @@ public class CoursesController(ICourseService courseService) : ControllerBase
         return Ok(course);
     }
 
+[HttpGet]
+public async Task<IActionResult> GetCourses(
+    [FromQuery] PagedRequest request,
+    CancellationToken ct)
+{
+    var result = await courseService.GetCoursesAsync(request, ct);
 
-    [HttpGet]
-    public async Task<IActionResult> GetCourses(
-        CancellationToken ct)
-    {
-        var courses = await courseService.GetAllAsync(ct);
-
-        return Ok(courses);
-    }
-
+    return Ok(result);
+}
 
     [HttpPost]
     public async Task<IActionResult> CreateCourse(
-        Course course,
+        CreateCourseRequest request,
         CancellationToken ct)
     {
-        var result = await courseService.CreateAsync(course, ct);
+        var result = await courseService.CreateAsync(request, ct);
 
 
         return CreatedAtAction(
