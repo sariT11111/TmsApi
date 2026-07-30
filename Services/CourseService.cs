@@ -1,6 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using TmsApi.Data;
-using TmsApi.Dtos;        // ← ADD THIS
+using TmsApi.Dtos;
 using TmsApi.Entities;
 
 namespace TmsApi.Services;
@@ -19,7 +19,28 @@ public class CourseService : ICourseService
     }
 
     // ============================================
-    // ✅ FIXED: Returns CourseResponseDto? (nullable)
+    // GET DETAIL (with links - for single item view)
+    // ============================================
+    public async Task<CourseDetailDto?> GetDetailByIdAsync(
+        int id,
+        CancellationToken ct)
+    {
+        return await _context.Courses
+            .AsNoTracking()
+            .Where(c => c.Id == id)
+            .Select(c => new CourseDetailDto(
+                c.Id,
+                c.Code,
+                c.Title,
+                c.MaxCapacity,
+                c.Enrollments.Count,
+                new List<LinkDto>()  // Links will be added by the controller
+            ))
+            .FirstOrDefaultAsync(ct);
+    }
+
+    // ============================================
+    // GET BY ID (without links - for internal use)
     // ============================================
     public async Task<CourseResponseDto?> GetByIdAsync(
         int id,
@@ -39,7 +60,7 @@ public class CourseService : ICourseService
     }
 
     // ============================================
-    // ✅ FIXED: Accepts CreateCourseRequest, returns CourseResponseDto
+    // CREATE COURSE
     // ============================================
     public async Task<CourseResponseDto> CreateAsync(
         CreateCourseRequest request,
@@ -57,7 +78,6 @@ public class CourseService : ICourseService
 
         _logger.LogInformation("Created course {CourseId} ({Code})", course.Id, course.Code);
 
-        // Return the created course as a DTO
         return new CourseResponseDto(
             course.Id,
             course.Code,
@@ -68,7 +88,7 @@ public class CourseService : ICourseService
     }
 
     // ============================================
-    // ✅ FIXED: Check if code exists
+    // CHECK IF CODE EXISTS
     // ============================================
     public async Task<bool> CodeExistsAsync(
         string code,
@@ -79,7 +99,7 @@ public class CourseService : ICourseService
     }
 
     // ============================================
-    // ✅ NEW: Paginated list
+    // GET PAGINATED LIST
     // ============================================
     public async Task<PagedResponse<CourseResponseDto>> GetCoursesAsync(
         PagedRequest request,

@@ -4,13 +4,13 @@ using Tms.Api.Filters;              // ← For AuditLogFilter
 using TmsApi.Data;                  // ← For DataSeeder
 using TmsApi.Entities;
 using TmsApi.Services;
-
+using Scalar.AspNetCore;
 var builder = WebApplication.CreateBuilder(args);
 
 // ============================================
 // SERVICE REGISTRATION
 // ============================================
-
+builder.Services.AddOpenApi();
 // Register Course Service
 builder.Services.AddScoped<ICourseService, CourseService>();
 
@@ -133,7 +133,8 @@ if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
     app.UseSwaggerUI();
-
+app.MapOpenApi();              // ← ADD THIS
+    app.MapScalarApiReference(); 
     using var scope = app.Services.CreateScope();
     var context = scope.ServiceProvider.GetRequiredService<TmsDbContext>();
 
@@ -142,5 +143,5 @@ if (app.Environment.IsDevelopment())
 // ============================================
 // RUN THE APPLICATION
 // ============================================
-
+app.MapControllers();
 app.Run();
