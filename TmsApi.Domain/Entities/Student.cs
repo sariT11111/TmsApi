@@ -1,4 +1,4 @@
-namespace TmsApi.Entities;
+namespace TmsApi.Domain.Entities;
 
 public class Student
 {
@@ -12,3 +12,6 @@ public class Student
     public bool IsDeleted { get; set; }
 
 }
+
+
+

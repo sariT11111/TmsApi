@@ -2,7 +2,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.EntityFrameworkCore;
 using Tms.Api.Filters;              // ← For AuditLogFilter
 using TmsApi.Data;                  // ← For DataSeeder
-using TmsApi.Entities;
+using TmsApi.Domain.Entities;
 using TmsApi.Services;
 using Scalar.AspNetCore;
 var builder = WebApplication.CreateBuilder(args);

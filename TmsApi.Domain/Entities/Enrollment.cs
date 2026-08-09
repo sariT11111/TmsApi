@@ -1,14 +1,19 @@
-namespace TmsApi.Entities;
+namespace TmsApi.Domain.Entities;
 
-public class Certificate
+public class Enrollment
 {
     public int Id { get; set; }
-    public required string SerialNumber { get; set; }
-    public DateTime IssuedAt { get; set; } = DateTime.UtcNow;
 
     public int StudentId { get; set; }
     public int CourseId { get; set; }
 
+    public decimal? Grade { get; set; }
+    public DateTime EnrolledAt { get; set; } = DateTime.UtcNow;
+
     public Student Student { get; set; } = null!;
     public Course Course { get; set; } = null!;
+    public bool IsArchived { get; set; }
 }
+
+
+

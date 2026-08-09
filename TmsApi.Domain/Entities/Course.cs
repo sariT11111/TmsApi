@@ -1,6 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 
-namespace TmsApi.Entities;
+namespace TmsApi.Domain.Entities;
 
 public class Course
 {
@@ -18,3 +18,6 @@ public class Course
 
     public ICollection<Enrollment> Enrollments { get; set; } = new List<Enrollment>();
 }
+
+
+
