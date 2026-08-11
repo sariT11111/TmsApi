@@ -3,6 +3,8 @@ using TmsApi.Application.Services;
 using TmsApi.Infrastructure.Persistence;
 using TmsApi.Infrastructure.Services;
 using Asp.Versioning;
+using Microsoft.Extensions.Caching.Hybrid;
+
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllers();
@@ -23,7 +25,30 @@ builder.Services.AddApiVersioning(options =>
 });
 
 builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
+builder.Services.AddSwaggerGen(options =>
+{
+    options.SwaggerDoc("v1", new()
+    {
+        Title = "TmsApi",
+        Version = "v1"
+    });
+
+    options.SwaggerDoc("v2", new()
+    {
+        Title = "TmsApi",
+        Version = "v2"
+    });
+});
+//hybrid cache 
+builder.Services.AddHybridCache(options =>
+{
+    options.DefaultEntryOptions = new HybridCacheEntryOptions
+    {
+        Expiration = TimeSpan.FromMinutes(10),
+        LocalCacheExpiration = TimeSpan.FromMinutes(2)
+    };
+});
+
 
 // Database
 builder.Services.AddDbContext<TmsDbContext>(options =>
@@ -31,12 +56,23 @@ builder.Services.AddDbContext<TmsDbContext>(options =>
        builder.Configuration.GetConnectionString("DefaultConnection")));
 
 // Dependency Injection
-builder.Services.AddScoped<ICourseService, CourseService>();
+builder.Services.AddScoped<CourseService>();
 
+builder.Services.AddScoped<ICourseService>(sp =>
+{
+    var inner = sp.GetRequiredService<CourseService>();
+    var cache = sp.GetRequiredService<HybridCache>();
+
+    return new CachedCourseService(inner, cache);
+});
 var app = builder.Build();
 
 app.UseSwagger();
-app.UseSwaggerUI();
+app.UseSwaggerUI(options =>
+{
+    options.SwaggerEndpoint("/swagger/v1/swagger.json", "TmsApi v1");
+    options.SwaggerEndpoint("/swagger/v2/swagger.json", "TmsApi v2");
+});
 
 app.UseHttpsRedirection();
 
