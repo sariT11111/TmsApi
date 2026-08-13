@@ -1,25 +1,43 @@
 using Microsoft.EntityFrameworkCore;
-using TmsApi.Application.Services;
-using TmsApi.Infrastructure.Persistence;
-using TmsApi.Infrastructure.Services;
-using Asp.Versioning;
 using Microsoft.Extensions.Caching.Hybrid;
-
 using Polly;
 using Polly.CircuitBreaker;
 using Polly.Retry;
 using Polly.Timeout;
+using TmsApi.Application.Services;
+using TmsApi.Infrastructure.Persistence;
+using TmsApi.Infrastructure.Services;
+using Asp.Versioning;
 
 var builder = WebApplication.CreateBuilder(args);
-//hybridcache 
+
+// ============================================================
+// SERVICES
+// ============================================================
+
+builder.Services.AddControllers();
+
+builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddSwaggerGen();
+
+// ============================================================
+// HTTP CLIENT
+// ============================================================
+
+builder.Services.AddHttpClient();
+
+// ============================================================
+// POLLY RESILIENCE PIPELINE
+// ============================================================
+
 builder.Services.AddResiliencePipeline("certificate-api", pipeline =>
 {
     pipeline
 
-        // OUTER: hard timeout protects against hanging requests
+        // OUTER: timeout
         .AddTimeout(TimeSpan.FromSeconds(5))
 
-        // MIDDLE: circuit breaker protects against sustained failures
+        // MIDDLE: circuit breaker
         .AddCircuitBreaker(new CircuitBreakerStrategyOptions
         {
             FailureRatio = 0.5,
@@ -34,7 +52,7 @@ builder.Services.AddResiliencePipeline("certificate-api", pipeline =>
             OnOpened = args =>
             {
                 Console.WriteLine(
-                    "Circuit OPENED stopping requests to certificate service");
+                    "Circuit OPENED - certificate service is failing.");
 
                 return ValueTask.CompletedTask;
             },
@@ -42,13 +60,13 @@ builder.Services.AddResiliencePipeline("certificate-api", pipeline =>
             OnClosed = args =>
             {
                 Console.WriteLine(
-                    "Circuit CLOSED certificate service recovered");
+                    "Circuit CLOSED - certificate service recovered.");
 
                 return ValueTask.CompletedTask;
             }
         })
 
-        // INNER: retry only transient failures
+        // INNER: retry
         .AddRetry(new RetryStrategyOptions
         {
             MaxRetryAttempts = 3,
@@ -63,69 +81,114 @@ builder.Services.AddResiliencePipeline("certificate-api", pipeline =>
             OnRetry = args =>
             {
                 Console.WriteLine(
-                    $"Retry #{args.AttemptNumber} after " +
-                    $"{args.RetryDelay.TotalMilliseconds:F0} ms " +
-                    $"({args.Outcome.Exception?.GetType().Name})");
+                    $"Retry #{args.AttemptNumber} " +
+                    $"after {args.RetryDelay.TotalMilliseconds:F0} ms " +
+                    $"because of " +
+                    $"{args.Outcome.Exception?.GetType().Name}");
 
                 return ValueTask.CompletedTask;
             }
         });
 });
-builder.Services.AddControllers();
 
-builder.Services.AddApiVersioning(options =>
-{
-    options.DefaultApiVersion = new ApiVersion(1, 0);
-    options.AssumeDefaultVersionWhenUnspecified = true;
-    options.ReportApiVersions = true;
+// ============================================================
+// API VERSIONING
+// ============================================================
 
-    options.ApiVersionReader = new UrlSegmentApiVersionReader();
-})
-.AddMvc()
-.AddApiExplorer(options =>
-{
-    options.GroupNameFormat = "'v'VVV";
-    options.SubstituteApiVersionInUrl = true;
-});
+builder.Services
+    .AddApiVersioning(options =>
+    {
+        options.DefaultApiVersion = new ApiVersion(1, 0);
 
-builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
+        options.AssumeDefaultVersionWhenUnspecified = true;
 
-// Hybrid Cache
+        options.ReportApiVersions = true;
+
+        options.ApiVersionReader =
+            new UrlSegmentApiVersionReader();
+    })
+    .AddMvc()
+    .AddApiExplorer(options =>
+    {
+        options.GroupNameFormat = "'v'VVV";
+
+        options.SubstituteApiVersionInUrl = true;
+    });
+
+// ============================================================
+// HYBRID CACHE
+// ============================================================
+
 builder.Services.AddHybridCache(options =>
 {
-    options.DefaultEntryOptions = new HybridCacheEntryOptions
-    {
-        Expiration = TimeSpan.FromMinutes(10),
-        LocalCacheExpiration = TimeSpan.FromMinutes(2)
-    };
+    options.DefaultEntryOptions =
+        new HybridCacheEntryOptions
+        {
+            Expiration = TimeSpan.FromMinutes(10),
+
+            LocalCacheExpiration =
+                TimeSpan.FromMinutes(2)
+        };
 });
 
-// Database
+// ============================================================
+// DATABASE
+// ============================================================
+
 builder.Services.AddDbContext<TmsDbContext>(options =>
     options.UseNpgsql(
-        builder.Configuration.GetConnectionString("DefaultConnection")));
+        builder.Configuration
+            .GetConnectionString("DefaultConnection")));
 
-// Dependency Injection
+// ============================================================
+// DEPENDENCY INJECTION
+// ============================================================
+builder.Services.AddHttpClient();
+// Course service
 builder.Services.AddScoped<ICourseService, CourseService>();
 
+// Cached course service
 builder.Services.AddScoped<ICourseService>(sp =>
 {
     var inner = sp.GetRequiredService<CourseService>();
-    var cache = sp.GetRequiredService<HybridCache>();
 
-    return new CachedCourseService(inner, cache);
+    var cache =
+        sp.GetRequiredService<HybridCache>();
+
+    return new CachedCourseService(
+        inner,
+        cache);
 });
 
+// Certificate service
+builder.Services.AddScoped<ICertificateService, CertificateService>();
+
+// ============================================================
+// APPLICATION
+// ============================================================
+
 var app = builder.Build();
+
+// ============================================================
+// SWAGGER
+// ============================================================
 
 app.UseSwagger();
 
 app.UseSwaggerUI(options =>
 {
-    options.SwaggerEndpoint("/swagger/v1/swagger.json", "TmsApi v1");
-    options.SwaggerEndpoint("/swagger/v2/swagger.json", "TmsApi v2");
+    options.SwaggerEndpoint(
+        "/swagger/v1/swagger.json",
+        "TmsApi v1");
+
+    options.SwaggerEndpoint(
+        "/swagger/v2/swagger.json",
+        "TmsApi v2");
 });
+
+// ============================================================
+// MIDDLEWARE
+// ============================================================
 
 app.UseHttpsRedirection();
 
@@ -133,21 +196,23 @@ app.UseAuthorization();
 
 app.MapControllers();
 
-
 // ============================================================
-// M7 SESSION 4 - LAB FAKE CERTIFICATE SERVICE
+// M7 SESSION 4
+// FAKE CERTIFICATE DOWNSTREAM SERVICE
 // ============================================================
 
 var attempts = 0;
 
 app.MapPost("/fake/certificates", async () =>
 {
-    var n = Interlocked.Increment(ref attempts);
+    var n = Interlocked.Increment(
+        ref attempts);
 
+    // Every 7th request hangs for 20 seconds.
     if (n % 7 == 0)
     {
-        // Simulate a downstream service that hangs.
-        await Task.Delay(TimeSpan.FromSeconds(20));
+        await Task.Delay(
+            TimeSpan.FromSeconds(20));
 
         return Results.Ok(new
         {
@@ -156,24 +221,25 @@ app.MapPost("/fake/certificates", async () =>
         });
     }
 
+    // Requests that aren't divisible by 3
+    // simulate transient failures.
     if (n % 3 != 0)
     {
-        // Simulate a transient failure.
         return Results.StatusCode(
             StatusCodes.Status503ServiceUnavailable);
     }
 
+    // Every 11th request simulates
+    // a permanent validation failure.
     if (n % 11 == 0)
     {
-        // Simulate a non-transient failure.
-        // Polly should NOT retry this.
         return Results.BadRequest(new
         {
             error = "validation_failed"
         });
     }
 
-    // Successful request
+    // Successful request.
     return Results.Ok(new
     {
         Status = "issued",
@@ -181,5 +247,9 @@ app.MapPost("/fake/certificates", async () =>
     });
 })
 .WithTags("lab-fixtures");
+
+// ============================================================
+// RUN
+// ============================================================
 
 app.Run();
