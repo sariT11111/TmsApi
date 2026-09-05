@@ -8,7 +8,8 @@ using TmsApi.Application.Services;
 using TmsApi.Infrastructure.Persistence;
 using TmsApi.Infrastructure.Services;
 using Asp.Versioning;
-
+using TmsApi.Api.Hubs;
+using Microsoft.AspNetCore.Antiforgery;
 var builder = WebApplication.CreateBuilder(args);
 
 // ============================================================
@@ -17,7 +18,40 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllers();
 
+builder.Services.AddAntiforgery(options =>
+{
+    options.HeaderName = "X-XSRF-TOKEN";
+});
+builder.Services.AddSignalR();
+
+// ============================================================
+// CORS
+// ============================================================
+
+// Load allowed origins from configuration
+var allowedOrigins = builder.Configuration
+    .GetSection("AllowedOrigins")
+    .Get<string[]>()
+    ?? ["http://localhost:4200"];
+
+// Register named CORS policy
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy("TmsClient", policy =>
+    {
+        policy
+            .WithOrigins(allowedOrigins)
+            .AllowAnyHeader()
+            .AllowAnyMethod()
+            .AllowCredentials()
+            .SetPreflightMaxAge(
+                TimeSpan.FromMinutes(10)
+            );
+    });
+});
+
 builder.Services.AddEndpointsApiExplorer();
+
 builder.Services.AddSwaggerGen();
 
 // ============================================================
@@ -30,66 +64,90 @@ builder.Services.AddHttpClient();
 // POLLY RESILIENCE PIPELINE
 // ============================================================
 
-builder.Services.AddResiliencePipeline("certificate-api", pipeline =>
-{
-    pipeline
+builder.Services.AddResiliencePipeline(
+    "certificate-api",
+    pipeline =>
+    {
+        pipeline
 
-        // OUTER: timeout
-        .AddTimeout(TimeSpan.FromSeconds(5))
+            // OUTER: timeout
+            .AddTimeout(
+                TimeSpan.FromSeconds(5)
+            )
 
-        // MIDDLE: circuit breaker
-        .AddCircuitBreaker(new CircuitBreakerStrategyOptions
-        {
-            FailureRatio = 0.5,
-            MinimumThroughput = 10,
-            SamplingDuration = TimeSpan.FromSeconds(30),
-            BreakDuration = TimeSpan.FromSeconds(15),
+            // MIDDLE: circuit breaker
+            .AddCircuitBreaker(
+                new CircuitBreakerStrategyOptions
+                {
+                    FailureRatio = 0.5,
 
-            ShouldHandle = new PredicateBuilder()
-                .Handle<HttpRequestException>()
-                .Handle<TimeoutRejectedException>(),
+                    MinimumThroughput = 10,
 
-            OnOpened = args =>
-            {
-                Console.WriteLine(
-                    "Circuit OPENED - certificate service is failing.");
+                    SamplingDuration =
+                        TimeSpan.FromSeconds(30),
 
-                return ValueTask.CompletedTask;
-            },
+                    BreakDuration =
+                        TimeSpan.FromSeconds(15),
 
-            OnClosed = args =>
-            {
-                Console.WriteLine(
-                    "Circuit CLOSED - certificate service recovered.");
+                    ShouldHandle =
+                        new PredicateBuilder()
+                            .Handle<HttpRequestException>()
+                            .Handle<TimeoutRejectedException>(),
 
-                return ValueTask.CompletedTask;
-            }
-        })
+                    OnOpened = args =>
+                    {
+                        Console.WriteLine(
+                            "Circuit OPENED - certificate service is failing."
+                        );
 
-        // INNER: retry
-        .AddRetry(new RetryStrategyOptions
-        {
-            MaxRetryAttempts = 3,
-            Delay = TimeSpan.FromMilliseconds(500),
-            BackoffType = DelayBackoffType.Exponential,
-            UseJitter = true,
+                        return ValueTask.CompletedTask;
+                    },
 
-            ShouldHandle = new PredicateBuilder()
-                .Handle<HttpRequestException>()
-                .Handle<TimeoutRejectedException>(),
+                    OnClosed = args =>
+                    {
+                        Console.WriteLine(
+                            "Circuit CLOSED - certificate service recovered."
+                        );
 
-            OnRetry = args =>
-            {
-                Console.WriteLine(
-                    $"Retry #{args.AttemptNumber} " +
-                    $"after {args.RetryDelay.TotalMilliseconds:F0} ms " +
-                    $"because of " +
-                    $"{args.Outcome.Exception?.GetType().Name}");
+                        return ValueTask.CompletedTask;
+                    }
+                }
+            )
 
-                return ValueTask.CompletedTask;
-            }
-        });
-});
+            // INNER: retry
+            .AddRetry(
+                new RetryStrategyOptions
+                {
+                    MaxRetryAttempts = 3,
+
+                    Delay =
+                        TimeSpan.FromMilliseconds(500),
+
+                    BackoffType =
+                        DelayBackoffType.Exponential,
+
+                    UseJitter = true,
+
+                    ShouldHandle =
+                        new PredicateBuilder()
+                            .Handle<HttpRequestException>()
+                            .Handle<TimeoutRejectedException>(),
+
+                    OnRetry = args =>
+                    {
+                        Console.WriteLine(
+                            $"Retry #{args.AttemptNumber} " +
+                            $"after {args.RetryDelay.TotalMilliseconds:F0} ms " +
+                            $"because of " +
+                            $"{args.Outcome.Exception?.GetType().Name}"
+                        );
+
+                        return ValueTask.CompletedTask;
+                    }
+                }
+            );
+    }
+);
 
 // ============================================================
 // API VERSIONING
@@ -98,11 +156,14 @@ builder.Services.AddResiliencePipeline("certificate-api", pipeline =>
 builder.Services
     .AddApiVersioning(options =>
     {
-        options.DefaultApiVersion = new ApiVersion(1, 0);
+        options.DefaultApiVersion =
+            new ApiVersion(1, 0);
 
-        options.AssumeDefaultVersionWhenUnspecified = true;
+        options.AssumeDefaultVersionWhenUnspecified =
+            true;
 
-        options.ReportApiVersions = true;
+        options.ReportApiVersions =
+            true;
 
         options.ApiVersionReader =
             new UrlSegmentApiVersionReader();
@@ -110,91 +171,150 @@ builder.Services
     .AddMvc()
     .AddApiExplorer(options =>
     {
-        options.GroupNameFormat = "'v'VVV";
+        options.GroupNameFormat =
+            "'v'VVV";
 
-        options.SubstituteApiVersionInUrl = true;
+        options.SubstituteApiVersionInUrl =
+            true;
     });
 
 // ============================================================
 // HYBRID CACHE
 // ============================================================
 
-builder.Services.AddHybridCache(options =>
-{
-    options.DefaultEntryOptions =
-        new HybridCacheEntryOptions
-        {
-            Expiration = TimeSpan.FromMinutes(10),
+builder.Services.AddHybridCache(
+    options =>
+    {
+        options.DefaultEntryOptions =
+            new HybridCacheEntryOptions
+            {
+                Expiration =
+                    TimeSpan.FromMinutes(10),
 
-            LocalCacheExpiration =
-                TimeSpan.FromMinutes(2)
-        };
-});
+                LocalCacheExpiration =
+                    TimeSpan.FromMinutes(2)
+            };
+    }
+);
 
 // ============================================================
 // DATABASE
 // ============================================================
 
-builder.Services.AddDbContext<TmsDbContext>(options =>
-    options.UseNpgsql(
-        builder.Configuration
-            .GetConnectionString("DefaultConnection")));
+builder.Services.AddDbContext<TmsDbContext>(
+    options =>
+        options.UseNpgsql(
+            builder.Configuration
+                .GetConnectionString(
+                    "DefaultConnection"
+                )
+        )
+);
 
 // ============================================================
 // DEPENDENCY INJECTION
 // ============================================================
-builder.Services.AddHttpClient();
+
 // Course service
-builder.Services.AddScoped<ICourseService, CourseService>();
+builder.Services.AddScoped<
+    ICourseService,
+    CourseService
+>();
 
 // Cached course service
-builder.Services.AddScoped<ICourseService>(sp =>
-{
-    var inner = sp.GetRequiredService<CourseService>();
+builder.Services.AddScoped<ICourseService>(
+    sp =>
+    {
+        var inner =
+            sp.GetRequiredService<CourseService>();
 
-    var cache =
-        sp.GetRequiredService<HybridCache>();
+        var cache =
+            sp.GetRequiredService<HybridCache>();
 
-    return new CachedCourseService(
-        inner,
-        cache);
-});
+        return new CachedCourseService(
+            inner,
+            cache
+        );
+    }
+);
 
 // Certificate service
-builder.Services.AddScoped<ICertificateService, CertificateService>();
+builder.Services.AddScoped<
+    ICertificateService,
+    CertificateService
+>();
 
 // ============================================================
-// APPLICATION
+// BUILD APPLICATION
 // ============================================================
 
 var app = builder.Build();
 
+// ============================================================
+// MIDDLEWARE
+// ============================================================
+
+app.UseRouting();
+
+app.UseCors("TmsClient");
+
+app.UseHttpsRedirection();
+
+app.UseAuthorization();
+// ADD ANTIFORGERY MIDDLEWARE HERE
+app.Use(async (context, next) =>
+{
+    if (context.Request.Cookies.ContainsKey("tms_auth"))
+    {
+        var antiforgery = context.RequestServices
+            .GetRequiredService<IAntiforgery>();
+
+        var tokens = antiforgery.GetAndStoreTokens(context);
+
+        context.Response.Cookies.Append(
+            "XSRF-TOKEN",
+            tokens.RequestToken!,
+            new CookieOptions
+            {
+                HttpOnly = false,
+                Secure = !app.Environment.IsDevelopment(),
+                SameSite = SameSiteMode.Strict
+            });
+    }
+
+    await next(context);
+});
 // ============================================================
 // SWAGGER
 // ============================================================
 
 app.UseSwagger();
 
-app.UseSwaggerUI(options =>
-{
-    options.SwaggerEndpoint(
-        "/swagger/v1/swagger.json",
-        "TmsApi v1");
+app.UseSwaggerUI(
+    options =>
+    {
+        options.SwaggerEndpoint(
+            "/swagger/v1/swagger.json",
+            "TmsApi v1"
+        );
 
-    options.SwaggerEndpoint(
-        "/swagger/v2/swagger.json",
-        "TmsApi v2");
-});
+        options.SwaggerEndpoint(
+            "/swagger/v2/swagger.json",
+            "TmsApi v2"
+        );
+    }
+);
 
 // ============================================================
-// MIDDLEWARE
+// ENDPOINTS
 // ============================================================
-
-app.UseHttpsRedirection();
-
-app.UseAuthorization();
 
 app.MapControllers();
+
+// M9 Session 3 - SignalR
+app.MapHub<EnrollmentHub>(
+    "/hubs/enrollments"
+);
 
 // ============================================================
 // M7 SESSION 4
@@ -203,49 +323,64 @@ app.MapControllers();
 
 var attempts = 0;
 
-app.MapPost("/fake/certificates", async () =>
-{
-    var n = Interlocked.Increment(
-        ref attempts);
-
-    // Every 7th request hangs for 20 seconds.
-    if (n % 7 == 0)
+app.MapPost(
+    "/fake/certificates",
+    async () =>
     {
-        await Task.Delay(
-            TimeSpan.FromSeconds(20));
+        var n =
+            Interlocked.Increment(
+                ref attempts
+            );
 
-        return Results.Ok(new
+        // Every 7th request hangs for 20 seconds.
+        if (n % 7 == 0)
         {
-            Status = "issued",
-            Attempt = n
-        });
-    }
+            await Task.Delay(
+                TimeSpan.FromSeconds(20)
+            );
 
-    // Requests that aren't divisible by 3
-    // simulate transient failures.
-    if (n % 3 != 0)
-    {
-        return Results.StatusCode(
-            StatusCodes.Status503ServiceUnavailable);
-    }
+            return Results.Ok(
+                new
+                {
+                    Status = "issued",
+                    Attempt = n
+                }
+            );
+        }
 
-    // Every 11th request simulates
-    // a permanent validation failure.
-    if (n % 11 == 0)
-    {
-        return Results.BadRequest(new
+        // Requests that aren't divisible by 3
+        // simulate transient failures.
+        if (n % 3 != 0)
         {
-            error = "validation_failed"
-        });
-    }
+            return Results.StatusCode(
+                StatusCodes
+                    .Status503ServiceUnavailable
+            );
+        }
 
-    // Successful request.
-    return Results.Ok(new
-    {
-        Status = "issued",
-        Attempt = n
-    });
-})
+        // Every 11th request simulates
+        // a permanent validation failure.
+        if (n % 11 == 0)
+        {
+            return Results.BadRequest(
+                new
+                {
+                    error =
+                        "validation_failed"
+                }
+            );
+        }
+
+        // Successful request.
+        return Results.Ok(
+            new
+            {
+                Status = "issued",
+                Attempt = n
+            }
+        );
+    }
+)
 .WithTags("lab-fixtures");
 
 // ============================================================

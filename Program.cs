@@ -1,20 +1,33 @@
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.EntityFrameworkCore;
-using Tms.Api.Filters;              // ← For AuditLogFilter
-using TmsApi.Data;                  // ← For DataSeeder
+using Scalar.AspNetCore;
+
+using Tms.Api.Filters;
+using TmsApi.Api.Hubs;
+using TmsApi.Data;
 using TmsApi.Domain.Entities;
 using TmsApi.Services;
-using Scalar.AspNetCore;
+
 var builder = WebApplication.CreateBuilder(args);
 
 // ============================================
 // SERVICE REGISTRATION
 // ============================================
+
+builder.Services.AddSignalR();
+
 builder.Services.AddOpenApi();
-// Register Course Service
+
+// ============================================
+// COURSE SERVICE
+// ============================================
+
 builder.Services.AddScoped<ICourseService, CourseService>();
 
-// Validate service scopes on build
+// ============================================
+// VALIDATE SERVICE SCOPES
+// ============================================
+
 builder.Host.UseDefaultServiceProvider(options =>
 {
     options.ValidateScopes = true;
@@ -22,21 +35,51 @@ builder.Host.UseDefaultServiceProvider(options =>
 });
 
 // ============================================
-// REGISTER CONTROLLERS WITH GLOBAL FILTER
+// CONTROLLERS + GLOBAL FILTER
 // ============================================
+
 builder.Services.AddControllers(options =>
 {
-    options.Filters.Add<AuditLogFilter>();  // ← ADD THIS LINE
+    options.Filters.Add<AuditLogFilter>();
 });
+
+// ============================================
+// CORS
+// ============================================
+
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy("AngularClient", policy =>
+    {
+        policy
+            .WithOrigins("http://localhost:4200")
+            .AllowAnyHeader()
+            .AllowAnyMethod()
+            .AllowCredentials();
+    });
+});
+
+// ============================================
+// API EXPLORER + SWAGGER
+// ============================================
+
 builder.Services.AddEndpointsApiExplorer();
+
 builder.Services.AddSwaggerGen();
+
 // ============================================
 // AUTHENTICATION & AUTHORIZATION
 // ============================================
 
 builder.Services
     .AddAuthentication("Demo")
-    .AddScheme<AuthenticationSchemeOptions, DemoAuthenticationHandler>("Demo", null);
+    .AddScheme<
+        AuthenticationSchemeOptions,
+        DemoAuthenticationHandler
+    >(
+        "Demo",
+        null
+    );
 
 builder.Services.AddAuthorization();
 
@@ -44,14 +87,19 @@ builder.Services.AddAuthorization();
 // CUSTOM SERVICES
 // ============================================
 
-builder.Services.AddScoped<IEnrollmentService, EnrollmentService>();
+builder.Services.AddScoped<
+    IEnrollmentService,
+    EnrollmentService
+>();
+
 builder.Services.AddSingleton<EnrollmentWorker>();
 
 // ============================================
-// CONFIGURATION
+// PAYMENT CONFIGURATION
 // ============================================
 
-builder.Services.AddOptions<PaymentOptions>()
+builder.Services
+    .AddOptions<PaymentOptions>()
     .BindConfiguration("Payments")
     .ValidateDataAnnotations()
     .ValidateOnStart();
@@ -61,12 +109,22 @@ builder.Services.AddOptions<PaymentOptions>()
 // ============================================
 
 builder.Services.AddDbContext<TmsDbContext>(options =>
-    options.UseNpgsql(builder.Configuration.GetConnectionString("TmsDatabase"))
-        .LogTo(Console.WriteLine, LogLevel.Information)
-        .EnableSensitiveDataLogging());
+{
+    options
+        .UseNpgsql(
+            builder.Configuration.GetConnectionString(
+                "TmsDatabase"
+            )
+        )
+        .LogTo(
+            Console.WriteLine,
+            LogLevel.Information
+        )
+        .EnableSensitiveDataLogging();
+});
 
 // ============================================
-// BUILD THE APPLICATION
+// BUILD APPLICATION
 // ============================================
 
 var app = builder.Build();
@@ -75,73 +133,143 @@ var app = builder.Build();
 // MIDDLEWARE PIPELINE
 // ============================================
 
-// Request logging middleware (must be first)
+// Request logging middleware
 app.UseMiddleware<RequestLoggingMiddleware>();
 
 // Exception handling
 app.UseExceptionHandler(_ => { });
 
-// HTTPS redirection
-//app.UseHttpsRedirection();
+// HTTPS redirection disabled for development
+// app.UseHttpsRedirection();
 
 // Routing
 app.UseRouting();
 
-// Authentication & Authorization
+// ============================================
+// CORS
+// IMPORTANT:
+// CORS must run before authentication
+// and authorization.
+// ============================================
+
+app.UseCors("AngularClient");
+
+// ============================================
+// AUTHENTICATION
+// ============================================
+
 app.UseAuthentication();
+
+// ============================================
+// AUTHORIZATION
+// ============================================
+
 app.UseAuthorization();
 
-// Map controllers
+// ============================================
+// SIGNALR HUB
+// ============================================
+
+app.MapHub<EnrollmentHub>(
+    "/hubs/enrollments"
+);
+
+// ============================================
+// CONTROLLERS
+// ============================================
+
 app.MapControllers();
 
 // ============================================
-// TEST ENDPOINTS (Development only)
+// WORKER SMOKE TEST
 // ============================================
 
-// Worker smoke test
-app.MapGet("/api/enrollments/worker-smoke", (EnrollmentWorker worker) =>
-{
-    worker.ProcessBatch();
-    return Results.Ok("processed");
-});
-
-// Log smoke test
-app.MapGet("/api/enrollments/log-smoke", async (IEnrollmentService service) =>
-{
-    var first = await service.EnrollAsync("S-001", "CS-101");
-    var duplicate = await service.EnrollAsync("S-001", "CS-101");
-    var missing = await service.GetByIdAsync("missing-id");
-    var deleted = await service.DeleteAsync(first.Id);
-    var deleteMissing = await service.DeleteAsync("missing-id");
-
-    return Results.Ok(new
+app.MapGet(
+    "/api/enrollments/worker-smoke",
+    (EnrollmentWorker worker) =>
     {
-        first,
-        duplicate,
-        missing,
-        deleted,
-        deleteMissing
-    });
-});
+        worker.ProcessBatch();
+
+        return Results.Ok("processed");
+    }
+);
 
 // ============================================
-// SEED DATABASE ON STARTUP (Development only)
+// LOG SMOKE TEST
 // ============================================
 
-// ✅ USE ONLY THIS - Remove the manual seeding block above!
+app.MapGet(
+    "/api/enrollments/log-smoke",
+    async (IEnrollmentService service) =>
+    {
+        var first =
+            await service.EnrollAsync(
+                "S-001",
+                "CS-101"
+            );
+
+        var duplicate =
+            await service.EnrollAsync(
+                "S-001",
+                "CS-101"
+            );
+
+        var missing =
+            await service.GetByIdAsync(
+                "missing-id"
+            );
+
+        var deleted =
+            await service.DeleteAsync(
+                first.Id
+            );
+
+        var deleteMissing =
+            await service.DeleteAsync(
+                "missing-id"
+            );
+
+        return Results.Ok(new
+        {
+            first,
+            duplicate,
+            missing,
+            deleted,
+            deleteMissing
+        });
+    }
+);
+
+// ============================================
+// DEVELOPMENT ONLY
+// ============================================
+
 if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
+
     app.UseSwaggerUI();
-app.MapOpenApi();              // ← ADD THIS
-    app.MapScalarApiReference(); 
-    using var scope = app.Services.CreateScope();
-    var context = scope.ServiceProvider.GetRequiredService<TmsDbContext>();
+
+    app.MapOpenApi();
+
+    app.MapScalarApiReference();
+
+    // ========================================
+    // SEED DATABASE
+    // ========================================
+
+    using var scope =
+        app.Services.CreateScope();
+
+    var context =
+        scope.ServiceProvider
+            .GetRequiredService<TmsDbContext>();
 
     await DataSeeder.SeedAsync(context);
 }
+
 // ============================================
-// RUN THE APPLICATION
+// RUN APPLICATION
 // ============================================
-app.MapControllers();
+
 app.Run();
