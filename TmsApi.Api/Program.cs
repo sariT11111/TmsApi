@@ -1,15 +1,18 @@
+using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Hybrid;
 using Polly;
 using Polly.CircuitBreaker;
 using Polly.Retry;
 using Polly.Timeout;
+
+using Asp.Versioning;
+
+using TmsApi.Api.Hubs;
 using TmsApi.Application.Services;
 using TmsApi.Infrastructure.Persistence;
 using TmsApi.Infrastructure.Services;
-using Asp.Versioning;
-using TmsApi.Api.Hubs;
-using Microsoft.AspNetCore.Antiforgery;
+
 var builder = WebApplication.CreateBuilder(args);
 
 // ============================================================
@@ -18,10 +21,13 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllers();
 
+builder.Services.AddProblemDetails();
+
 builder.Services.AddAntiforgery(options =>
 {
     options.HeaderName = "X-XSRF-TOKEN";
 });
+
 builder.Services.AddSignalR();
 
 // ============================================================
@@ -29,10 +35,17 @@ builder.Services.AddSignalR();
 // ============================================================
 
 // Load allowed origins from configuration
-var allowedOrigins = builder.Configuration
+var configuredOrigins = builder.Configuration
     .GetSection("AllowedOrigins")
-    .Get<string[]>()
-    ?? ["http://localhost:4200"];
+    .Get<string[]>() ?? [];
+
+// Make sure the Angular development ports are allowed.
+var allowedOrigins = configuredOrigins
+    .Append("http://localhost:4200")
+    .Append("http://localhost:59326")
+    .Append("http://localhost:59553")
+    .Distinct()
+    .ToArray();
 
 // Register named CORS policy
 builder.Services.AddCors(options =>
@@ -69,13 +82,10 @@ builder.Services.AddResiliencePipeline(
     pipeline =>
     {
         pipeline
-
-            // OUTER: timeout
             .AddTimeout(
                 TimeSpan.FromSeconds(5)
             )
 
-            // MIDDLE: circuit breaker
             .AddCircuitBreaker(
                 new CircuitBreakerStrategyOptions
                 {
@@ -114,7 +124,6 @@ builder.Services.AddResiliencePipeline(
                 }
             )
 
-            // INNER: retry
             .AddRetry(
                 new RetryStrategyOptions
                 {
@@ -254,6 +263,12 @@ var app = builder.Build();
 // MIDDLEWARE
 // ============================================================
 
+// Exception handling
+app.UseExceptionHandler();
+
+// Required for ProblemDetails status-code responses
+app.UseStatusCodePages();
+
 app.UseRouting();
 
 app.UseCors("TmsClient");
@@ -261,15 +276,21 @@ app.UseCors("TmsClient");
 app.UseHttpsRedirection();
 
 app.UseAuthorization();
-// ADD ANTIFORGERY MIDDLEWARE HERE
+
+// ============================================================
+// XSRF TOKEN COOKIE
+// ============================================================
+
 app.Use(async (context, next) =>
 {
     if (context.Request.Cookies.ContainsKey("tms_auth"))
     {
-        var antiforgery = context.RequestServices
-            .GetRequiredService<IAntiforgery>();
+        var antiforgery =
+            context.RequestServices
+                .GetRequiredService<IAntiforgery>();
 
-        var tokens = antiforgery.GetAndStoreTokens(context);
+        var tokens =
+            antiforgery.GetAndStoreTokens(context);
 
         context.Response.Cookies.Append(
             "XSRF-TOKEN",
@@ -277,13 +298,19 @@ app.Use(async (context, next) =>
             new CookieOptions
             {
                 HttpOnly = false,
-                Secure = !app.Environment.IsDevelopment(),
-                SameSite = SameSiteMode.Strict
-            });
+
+                Secure =
+                    !app.Environment.IsDevelopment(),
+
+                SameSite =
+                    SameSiteMode.Strict
+            }
+        );
     }
 
     await next(context);
 });
+
 // ============================================================
 // SWAGGER
 // ============================================================
@@ -311,10 +338,14 @@ app.UseSwaggerUI(
 
 app.MapControllers();
 
-// M9 Session 3 - SignalR
+// ============================================================
+// SIGNALR
+// ============================================================
+
 app.MapHub<EnrollmentHub>(
     "/hubs/enrollments"
-);
+)
+.RequireCors("TmsClient");
 
 // ============================================================
 // M7 SESSION 4

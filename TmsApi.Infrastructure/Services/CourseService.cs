@@ -142,4 +142,29 @@ public class CourseService : ICourseService
             PageSize = request.PageSize
         };
     }
+    public async Task<bool> DeleteAsync(
+    int id,
+    CancellationToken ct)
+{
+    var course = await _context.Courses
+        .Include(c => c.Enrollments)
+        .FirstOrDefaultAsync(c => c.Id == id, ct);
+
+    if (course is null)
+        return false;
+
+    if (course.Enrollments.Any())
+        throw new InvalidOperationException(
+            "Course cannot be deleted because it has active student enrollments.");
+
+    _context.Courses.Remove(course);
+    await _context.SaveChangesAsync(ct);
+
+    _logger.LogInformation(
+        "Deleted course {CourseId} ({Code})",
+        course.Id,
+        course.Code);
+
+    return true;
+}
 }

@@ -183,20 +183,33 @@ public class CoursesController : ControllerBase
     // ============================================
     // DELETE /api/courses/{id}  (DELETE)
     // ============================================
-    [HttpDelete("{id:int}", Name = "DeleteCourse")]
-    [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
-    [EndpointSummary("Delete a course")]
-    [EndpointDescription("Deletes a course. Returns 404 if the course does not exist.")]
-    public async Task<IActionResult> DeleteCourse(
-        int id,
-        CancellationToken ct)
+   [HttpDelete("{id:int}", Name = "DeleteCourse")]
+[ProducesResponseType(StatusCodes.Status204NoContent)]
+[ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+[ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+[EndpointSummary("Delete a course")]
+[EndpointDescription("Deletes a course. Returns 409 if active enrollments exist.")]
+public async Task<IActionResult> DeleteCourse(
+    int id,
+    CancellationToken ct)
+{
+    try
     {
-        // TODO: Implement delete logic
-        // 1. Check if course exists
-        // 2. Check if course has enrollments
-        // 3. Delete or soft-delete
-        // 4. Return 204 No Content
-        throw new NotImplementedException();
+        var deleted = await _courseService.DeleteAsync(id, ct);
+
+        if (!deleted)
+            return NotFound();
+
+        return NoContent();
     }
+    catch (InvalidOperationException ex)
+    {
+        return Conflict(new ProblemDetails
+        {
+            Title = "Course deletion rejected",
+            Detail = ex.Message,
+            Status = StatusCodes.Status409Conflict
+        });
+    }
+}
 }

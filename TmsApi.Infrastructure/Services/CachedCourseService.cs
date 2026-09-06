@@ -62,4 +62,31 @@ public class CachedCourseService(
             async cancel => await inner.GetCoursesAsync(request, cancel),
             cancellationToken: ct);
     }
+
+    public async Task<bool> DeleteAsync(
+    int id,
+    CancellationToken ct)
+{
+    var result = await inner.DeleteAsync(id, ct);
+
+    if (result)
+    {
+        // Remove the cached course list.
+        await cache.RemoveAsync(
+            CacheKeys.CoursesAll,
+            ct);
+
+        // Remove the cached individual course.
+        await cache.RemoveAsync(
+            $"v2:course:{id}",
+            ct);
+
+        // Remove the cached course details.
+        await cache.RemoveAsync(
+            $"v2:course-detail:{id}",
+            ct);
+    }
+
+    return result;
+}
 }

@@ -42,7 +42,7 @@ builder.Services.AddControllers(options =>
 {
     options.Filters.Add<AuditLogFilter>();
 });
-
+builder.Services.AddProblemDetails();
 // ============================================
 // CORS
 // ============================================
@@ -52,7 +52,10 @@ builder.Services.AddCors(options =>
     options.AddPolicy("AngularClient", policy =>
     {
         policy
-            .WithOrigins("http://localhost:4200")
+           .WithOrigins(
+    "http://localhost:4200",
+    "http://localhost:59326"
+)
             .AllowAnyHeader()
             .AllowAnyMethod()
             .AllowCredentials();
@@ -139,6 +142,7 @@ app.UseMiddleware<RequestLoggingMiddleware>();
 // Exception handling
 app.UseExceptionHandler(_ => { });
 
+app.UseStatusCodePages();
 // HTTPS redirection disabled for development
 // app.UseHttpsRedirection();
 
@@ -172,7 +176,7 @@ app.UseAuthorization();
 
 app.MapHub<EnrollmentHub>(
     "/hubs/enrollments"
-);
+).RequireCors("AngularClient");
 
 // ============================================
 // CONTROLLERS

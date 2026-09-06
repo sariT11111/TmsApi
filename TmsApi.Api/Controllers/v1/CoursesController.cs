@@ -51,4 +51,36 @@ public class CoursesController(TmsDbContext context) : ControllerBase
             hasPrevious = page > 1
         });
     }
+
+    [HttpDelete("{id:int}")]
+    public async Task<IActionResult> DeleteCourse(
+        int id,
+        CancellationToken ct = default)
+    {
+        var course = await context.Courses
+            .Include(c => c.Enrollments)
+            .FirstOrDefaultAsync(c => c.Id == id, ct);
+
+        if (course is null)
+        {
+            return NotFound(new
+            {
+                message = "Course not found."
+            });
+        }
+
+        if (course.Enrollments.Any())
+        {
+            return Conflict(new
+            {
+                message = "Course cannot be deleted because it has active student enrollments."
+            });
+        }
+
+        context.Courses.Remove(course);
+
+        await context.SaveChangesAsync(ct);
+
+        return NoContent();
+    }
 }
