@@ -5,7 +5,8 @@ using Polly;
 using Polly.CircuitBreaker;
 using Polly.Retry;
 using Polly.Timeout;
-
+using Microsoft.AspNetCore.Identity;
+using TmsApi.Domain.Entities;
 using Asp.Versioning;
 
 using TmsApi.Api.Hubs;
@@ -221,6 +222,28 @@ builder.Services.AddDbContext<TmsDbContext>(
 );
 
 // ============================================================
+// ASP.NET CORE IDENTITY
+// ============================================================
+
+builder.Services
+    .AddIdentityCore<TmsUser>(options =>
+    {
+        // Password requirements
+        options.Password.RequiredLength = 12;
+        options.Password.RequireUppercase = true;
+        options.Password.RequireDigit = true;
+        options.Password.RequireNonAlphanumeric = true;
+
+        // Account lockout
+        options.Lockout.MaxFailedAccessAttempts = 5;
+        options.Lockout.DefaultLockoutTimeSpan =
+            TimeSpan.FromMinutes(15);
+        options.Lockout.AllowedForNewUsers = true;
+    })
+    .AddRoles<IdentityRole>()
+    .AddEntityFrameworkStores<TmsDbContext>();
+
+// ============================================================
 // DEPENDENCY INJECTION
 // ============================================================
 
@@ -275,6 +298,7 @@ app.UseCors("TmsClient");
 
 app.UseHttpsRedirection();
 
+app.UseAuthentication();
 app.UseAuthorization();
 
 // ============================================================
