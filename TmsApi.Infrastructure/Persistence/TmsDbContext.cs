@@ -4,19 +4,18 @@ using TmsApi.Domain.Entities;
 
 namespace TmsApi.Infrastructure.Persistence;
 
-public class TmsDbContext(
-    DbContextOptions<TmsDbContext> options)
-    : IdentityDbContext<TmsUser>(options)
+public class TmsDbContext : IdentityDbContext<TmsUser>
 {
-    public DbSet<Student> Students => Set<Student>();
-    public DbSet<Course> Courses => Set<Course>();
-    public DbSet<Enrollment> Enrollments => Set<Enrollment>();
-
-    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    public TmsDbContext(DbContextOptions<TmsDbContext> options)
+        : base(options)
     {
-        base.OnModelCreating(modelBuilder);
-
-        modelBuilder.ApplyConfigurationsFromAssembly(
-            typeof(TmsDbContext).Assembly);
     }
+
+    public DbSet<Student> Students { get; set; } = null!;
+
+    public DbSet<Course> Courses { get; set; } = null!;
+
+    public DbSet<Enrollment> Enrollments { get; set; } = null!;
+
+    public DbSet<RefreshToken> RefreshTokens { get; set; } = null!;
 }

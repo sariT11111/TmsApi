@@ -1,7 +1,9 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using TmsApi.Domain.Entities;
-
+using Microsoft.EntityFrameworkCore;
+using TmsApi.Infrastructure.Persistence;
+using TmsApi.Infrastructure.Services;
 namespace TmsApi.Api.Controllers;
 
 [ApiController]
@@ -10,16 +12,22 @@ public class AuthController : ControllerBase
 {
     private readonly UserManager<TmsUser> _userManager;
     private readonly RoleManager<IdentityRole> _roleManager;
-    private readonly IWebHostEnvironment _env;
+  private readonly IWebHostEnvironment _env;
+private readonly TmsDbContext _context;
+private readonly TokenService _tokenService;
 
     public AuthController(
         UserManager<TmsUser> userManager,
         RoleManager<IdentityRole> roleManager,
-        IWebHostEnvironment env)
+        IWebHostEnvironment env,
+        TmsDbContext context,
+        TokenService tokenService)
     {
         _userManager = userManager;
         _roleManager = roleManager;
         _env = env;
+        _context = context;
+        _tokenService = tokenService;
     }
 
     // ============================================================
@@ -146,34 +154,124 @@ public class AuthController : ControllerBase
         }
 
         await _userManager.ResetAccessFailedCountAsync(user);
+var roles = await _userManager.GetRolesAsync(user);
 
-        var roles = await _userManager.GetRolesAsync(user);
+var role = roles.FirstOrDefault() ?? "User";
 
-        var role = roles.FirstOrDefault() ?? "User";
+var accessToken = _tokenService.GenerateJwt(user, roles);
 
-        var token =
-            "header.payload.signature-demo-token";
+var refreshToken = new RefreshToken
+{
+    Token = Guid.NewGuid().ToString("N"),
+    UserId = user.Id,
+    ExpiresAt = DateTime.UtcNow.AddDays(7),
+    IsUsed = false,
+    IsRevoked = false
+};
 
-        Response.Cookies.Append(
-            "tms_auth",
-            token,
-            new CookieOptions
-            {
-                HttpOnly = true,
-                Secure = !_env.IsDevelopment(),
-                SameSite = SameSiteMode.Strict,
-                Expires =
-                    DateTimeOffset.UtcNow.AddHours(2)
-            });
+_context.RefreshTokens.Add(refreshToken);
+await _context.SaveChangesAsync();
 
-        return Ok(new
+    
+
+       return Ok(new
+{
+    accessToken,
+    refreshToken = refreshToken.Token
+});
+    }
+// ============================================================
+// REFRESH TOKEN
+// ============================================================
+
+public record RefreshRequest(string RefreshToken);
+
+[HttpPost("refresh")]
+public async Task<IActionResult> Refresh(
+    [FromBody] RefreshRequest request)
+{
+    var storedToken = await _context.RefreshTokens
+        .FirstOrDefaultAsync(
+            rt => rt.Token == request.RefreshToken);
+
+    if (storedToken == null)
+    {
+        return Unauthorized(new
         {
-            displayName =
-                $"{user.FirstName} {user.LastName}".Trim(),
-            role
+            detail = "Invalid refresh token."
         });
     }
 
+    // Token was already used → possible token theft
+    if (storedToken.IsUsed)
+    {
+        var userTokens = await _context.RefreshTokens
+            .Where(rt => rt.UserId == storedToken.UserId)
+            .ToListAsync();
+
+        foreach (var token in userTokens)
+        {
+            token.IsRevoked = true;
+        }
+
+        await _context.SaveChangesAsync();
+
+        return Unauthorized(new
+        {
+            detail =
+                "Token theft detected. All user sessions revoked."
+        });
+    }
+
+    // Token expired or revoked
+    if (storedToken.IsRevoked ||
+        storedToken.ExpiresAt < DateTime.UtcNow)
+    {
+        return Unauthorized(new
+        {
+            detail = "Refresh token expired or revoked."
+        });
+    }
+
+    // Mark old token as used
+    storedToken.IsUsed = true;
+
+    // Create new refresh token
+    var newRefreshToken = new RefreshToken
+    {
+        Token = Guid.NewGuid().ToString("N"),
+        UserId = storedToken.UserId,
+        ExpiresAt = DateTime.UtcNow.AddDays(7),
+        IsUsed = false,
+        IsRevoked = false
+    };
+
+    _context.RefreshTokens.Add(newRefreshToken);
+
+    var user = await _userManager.FindByIdAsync(
+        storedToken.UserId);
+
+    if (user == null)
+    {
+        return Unauthorized(new
+        {
+            detail = "User not found."
+        });
+    }
+
+    var roles = await _userManager.GetRolesAsync(user);
+
+    var newAccessToken =
+        _tokenService.GenerateJwt(user, roles);
+
+    await _context.SaveChangesAsync();
+
+    return Ok(new
+    {
+        accessToken = newAccessToken,
+        refreshToken = newRefreshToken.Token
+    });
+}
     // ============================================================
     // CURRENT USER
     // ============================================================
